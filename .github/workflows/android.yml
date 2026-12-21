@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out project
+      - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Set up Java 17
@@ -26,12 +26,34 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+      - name: Extract project ZIP
+        shell: bash
+        run: |
+          ZIP_FILE="EmployeesAttendanceSystem.zip"
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "Missing $ZIP_FILE in repository root." >&2
+            echo "Repository files:" >&2
+            ls -la >&2
+            exit 1
+          fi
+          mkdir -p build-source
+          unzip -q "$ZIP_FILE" -d build-source
+          SETTINGS_FILE=$(find build-source -maxdepth 5 -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "The uploaded ZIP does not contain settings.gradle(.kts)." >&2
+            find build-source -maxdepth 5 -type f | head -100 >&2
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Building Gradle project at: $PROJECT_DIR"
+
+      - name: Build debug APK from extracted ZIP
+        run: gradle --no-daemon -p "$PROJECT_DIR" :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Employees-Attendance-System-1.0.0-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Employees-Attendance-System-1.0.2-debug
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
