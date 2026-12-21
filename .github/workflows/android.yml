@@ -26,27 +26,57 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Extract project ZIP
+      - name: Find and extract uploaded project ZIP
         shell: bash
         run: |
-          ZIP_FILE="EmployeesAttendanceSystem.zip"
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "Missing $ZIP_FILE in repository root." >&2
-            echo "Repository files:" >&2
-            ls -la >&2
+          set -euo pipefail
+          shopt -s nullglob
+          ZIP_FILES=( *.zip )
+          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+            echo "No project ZIP found in repository root. Upload the extracted package contents."
+            ls -la
             exit 1
           fi
+          if [ "${#ZIP_FILES[@]}" -gt 1 ]; then
+            echo "More than one ZIP found. Keep only the project ZIP:"
+            printf ' - %s\n' "${ZIP_FILES[@]}"
+            exit 1
+          fi
+          PROJECT_ZIP="${ZIP_FILES[0]}"
+          echo "Using project archive: $PROJECT_ZIP"
           mkdir -p build-source
-          unzip -q "$ZIP_FILE" -d build-source
-          SETTINGS_FILE=$(find build-source -maxdepth 5 -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)
+          unzip -oq "$PROJECT_ZIP" -d build-source
+
+          for depth in 1 2 3 4; do
+            SETTINGS_FILE="$(find build-source -type f -name settings.gradle.kts -print -quit)"
+            if [ -z "$SETTINGS_FILE" ]; then
+              SETTINGS_FILE="$(find build-source -type f -name settings.gradle -print -quit)"
+            fi
+            [ -n "$SETTINGS_FILE" ] && break
+            NEXT_ZIP="$(find build-source -type f -iname '*.zip' -print -quit)"
+            [ -n "$NEXT_ZIP" ] || break
+            DEST="build-source/unpacked-$depth"
+            mkdir -p "$DEST"
+            echo "Extracting nested archive: $NEXT_ZIP"
+            unzip -oq "$NEXT_ZIP" -d "$DEST"
+          done
+
+          SETTINGS_FILE="$(find build-source -type f -name settings.gradle.kts -print -quit)"
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "The uploaded ZIP does not contain settings.gradle(.kts)." >&2
-            find build-source -maxdepth 5 -type f | head -100 >&2
+            SETTINGS_FILE="$(find build-source -type f -name settings.gradle -print -quit)"
+          fi
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Could not find settings.gradle(.kts) after extracting uploaded ZIP."
+            find build-source -maxdepth 8 -type f | sort | head -200
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ] && [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "Gradle settings found, but app module build file is missing: $PROJECT_DIR/app"
+            exit 1
+          fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Building Gradle project at: $PROJECT_DIR"
+          echo "Gradle project root: $PROJECT_DIR"
 
       - name: Build debug APK from extracted ZIP
         run: gradle --no-daemon -p "$PROJECT_DIR" :app:assembleDebug
@@ -54,6 +84,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Employees-Attendance-System-1.0.2-debug
+          name: Employees-Attendance-System-debug
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
